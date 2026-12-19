@@ -3,13 +3,11 @@
   cairo,
   cppunit,
   fetchFromGitHub,
-  fetchNpmDeps,
   lib,
   libcap,
   libpng,
   libreoffice-collabora,
   nodejs,
-  npmHooks,
   pam,
   pango,
   pixman,
@@ -25,29 +23,85 @@
 
 stdenv.mkDerivation (finalAttrs: {
   pname = "collabora-desktop";
-  version = "25.04.9.2-2";
+  version = "26.04.6.4-1";
   src = fetchFromGitHub {
     owner = "CollaboraOnline";
-    repo = "online";
+    repo = "online.mirror";
     tag = "coda-${finalAttrs.version}";
-    hash = "sha256-5SKtZvdtYoAsTlEseGsW+ndnD45bjTga3FPpDEldaRY=";
+    hash = "sha256-hCyY2ZzObuLSQP4B9ZKCW/yZV9xJSxyY/QUyfd5NJhs=";
   };
 
   __structuredAttrs = true;
   strictDeps = true;
 
-  patches = [
-    # permissions fix for templates
-    ./0001-template-copy-permissions-fix.patch
-    # fix linking coda-qt (undefined references to http::Response::readData and StreamSocket::send)
-    ./0002-fix-coda-qt-link.patch
-  ];
-
   postPatch = ''
-    cp ${./package-lock.json} ${finalAttrs.env.npmRoot}/package-lock.json
+    patchShebangs browser/util/*.py browser/branding/*.sh scripts/*
 
-    patchShebangs browser/util/*.py coolwsd-systemplate-setup scripts/*
-    substituteInPlace configure.ac --replace-fail '/usr/bin/env python3' python3
+    # In Nixpkgs, lrelease and lupdate are provided by qttools, not qtbase.
+    # So they won't be found in qtpaths6's QT_BIN_DIR.
+    substituteInPlace configure.ac \
+      --replace-fail 'test -n "$QT_BIN_DIR" -a -x "$QT_BIN_DIR/lrelease"' 'command -v lrelease >/dev/null' \
+      --replace-fail 'LRELEASE="$QT_BIN_DIR/lrelease"' 'LRELEASE="lrelease"' \
+      --replace-fail 'test -n "$QT_BIN_DIR" -a -x "$QT_BIN_DIR/lupdate"' 'command -v lupdate >/dev/null' \
+      --replace-fail 'LUPDATE="$QT_BIN_DIR/lupdate"' 'LUPDATE="lupdate"'
+
+    # Fix shebangs of node_modules/.bin/* created by npm ci --offline
+    substituteInPlace browser/Makefile.am \
+      --replace-fail 'ci --offline' 'ci --offline && sed -i --follow-symlinks "s|^#!/usr/bin/env node|#!${nodejs}/bin/node|" node_modules/.bin/*'
+
+    # Build coda-qt directly without gbuild static libraries from an engine build tree
+    substituteInPlace Makefile.am \
+      --replace-fail 'ALL_LOCAL_DEPS=build-qtapp-gbuild-libs' 'ALL_LOCAL_DEPS='
+    substituteInPlace qt/Makefile.am \
+      --replace-fail 'warning_flags = -Wall -Werror' 'warning_flags = -Wall' \
+      --replace-fail 'GBUILD_SHARED_LIB = $(ENGINE_BUILDDIR)/workdir/LinkTarget/StaticLibrary/libshared.a' 'GBUILD_SHARED_LIB =' \
+      --replace-fail 'GBUILD_WSD_LIB = $(ENGINE_BUILDDIR)/workdir/LinkTarget/StaticLibrary/libwsd.a' 'GBUILD_WSD_LIB =' \
+      --replace-fail 'coda_qt_LDADD = -lstdc++ $(GBUILD_WSD_LIB) $(GBUILD_SHARED_LIB) $(POCO_LIBS)' 'coda_qt_LDADD = $(POCO_LIBS)' \
+      --replace-fail 'EXTRA_coda_qt_DEPENDENCIES = $(GBUILD_WSD_LIB) $(GBUILD_SHARED_LIB) Makefile' 'EXTRA_coda_qt_DEPENDENCIES = Makefile' \
+      --replace-fail '../common/SettingsStorage.cpp \' '../common/SettingsStorage.cpp \
+            ../common/AIHttpTransport.cpp \
+            ../common/Authorization.cpp \
+            ../common/CommandControl.cpp \
+            ../common/ConfigUtil.cpp \
+            ../common/DraftStore.cpp \
+            ../common/FileUtil.cpp \
+            ../common/FileUtil-unix.cpp \
+            ../common/Log-common.cpp \
+            ../common/Log-poco.cpp \
+            ../common/Prefs.cpp \
+            ../common/ProcUtil.cpp \
+            ../common/Protocol.cpp \
+            ../common/RegexUtil.cpp \
+            ../common/Session.cpp \
+            ../common/SettingsSecrets.cpp \
+            ../common/Simd.cpp \
+            ../common/SpookyV2.cpp \
+            ../common/StringVector.cpp \
+            ../common/Syscall.cpp \
+            ../common/TraceEvent.cpp \
+            ../common/Unit.cpp \
+            ../common/Uri.cpp \
+            ../common/Util.cpp \
+            ../common/Util-linux.cpp \
+            ../common/Util-unix.cpp \
+            ../common/VersionSettings.cpp \
+            ../common/VersionStore.cpp \
+            ../common/Watchdog-unix.cpp \
+            ../kit/KitQueue.cpp \
+            ../kit/LogUI.cpp \
+            ../net/HttpHelper.cpp \
+            ../net/HttpRequest.cpp \
+            ../net/NetUtil.cpp \
+            ../net/Socket.cpp \
+            ../net/Socket-unix.cpp \
+            ../wsd/AIChatSession.cpp \
+            ../wsd/AIUtil.cpp \
+            ../wsd/DeckSpec.cpp \
+            ../wsd/Extensions.cpp \
+            ../wsd/RequestDetails.cpp \
+            ../wsd/SlideCache.cpp \
+            ../wsd/TileCache.cpp \
+            ../wsd/dumpWsdState.cpp \'
 
     # workaround for QtWebEngine crash when loading 'cell' cursor
     substituteInPlace browser/css/spreadsheet.css \
@@ -58,7 +112,6 @@ stdenv.mkDerivation (finalAttrs: {
     autoreconfHook
     perl
     nodejs
-    npmHooks.npmConfigHook
     pkg-config
     python3
     python3.pkgs.lxml
@@ -103,14 +156,18 @@ stdenv.mkDerivation (finalAttrs: {
 
   configureFlags = [
     "--enable-qtapp"
+    "--disable-server"
     "--disable-werror"
     "--enable-silent-rules"
     "--with-lo-path=${finalAttrs.passthru.libreoffice}/lib/collaboraoffice"
-    "--with-lokit-path=${finalAttrs.passthru.libreoffice.src}/include"
-    "--enable-silent-rules"
+    "--with-lokit-path=${finalAttrs.passthru.libreoffice.src}/engine/include"
     "--disable-ssl"
     "--with-info-url=https://collaboraoffice.com/"
   ];
+
+  preBuild = ''
+    export npm_config_cache=$(mktemp -d)
+  '';
 
   enableParallelBuilding = true;
 
@@ -119,24 +176,11 @@ stdenv.mkDerivation (finalAttrs: {
     python3 scripts/insert-coda-license.py $out/LICENSE.html CODA-THIRDPARTYLICENSES.html
   '';
 
-  env = {
-    npmDeps = fetchNpmDeps {
-      unpackPhase = "true";
-      # TODO: Use upstream `npm-shrinkwrap.json` once it's fixed
-      # https://github.com/CollaboraOnline/online/issues/9644
-      postPatch = ''
-        cp ${./package-lock.json} package-lock.json
-      '';
-      hash = "sha256-03ycmv27icEASJZCUSz8OqEAOr9MVgEKkfHN4ddbQNg=";
-    };
-
-    npmRoot = "browser";
-  };
-
   passthru = {
     libreoffice = libreoffice-collabora.override {
       variant = "collabora-coda";
       withFonts = true;
+      withJava = false;
     };
 
     updateScript = ./update.sh;
