@@ -32,41 +32,77 @@ def main():
             hashtype = 'md5'
         tarball = x['tarball']
 
-        url = construct_url(x)
-        print('url: {}'.format(url), file=sys.stderr)
+        urls = construct_urls(x)
+        print('urls: {}'.format(urls), file=sys.stderr)
 
-        path = download(url, tarball, hash, hashtype)
-        print('path: {}'.format(path), file=sys.stderr)
+        if upstream_sha256:
+            sha256 = upstream_sha256
+        else:
+            path = download(urls, tarball, hash, hashtype)
+            print('path: {}'.format(path), file=sys.stderr)
 
-        sha256 = get_sha256(path)
-        print('sha256: {}'.format(sha256), file=sys.stderr)
+            sha256 = get_sha256(path)
+            print('sha256: {}'.format(sha256), file=sys.stderr)
 
         print('  {')
         print('    name = "{}";'.format(tarball))
-        print('    url = "{}";'.format(url))
+        if len(urls) == 1:
+            print('    url = "{}";'.format(urls[0]))
+        else:
+            print('    urls = [')
+            for u in urls:
+                print('      "{}"'.format(u))
+            print('    ];')
         print('    sha256 = "{}";'.format(sha256))
         print('    md5 = "{}";'.format(md5))
-        print('    md5name = "{}-{}";'.format(md5 or upstream_sha256,tarball))
+        print('    md5name = "{}-{}";'.format(md5 or upstream_sha256, tarball))
         print('  }')
 
     print(']')
 
 
-def construct_url(x):
-    if x['brief']:
-        url = 'https://dev-www.libreoffice.org/src/{}{}'.format(
-            x.get('subdir', ''), x['tarball'])
+def construct_urls(x):
+    variant = os.getenv('variant', '')
+    is_collabora = variant in ('collabora', 'collabora-coda')
+    tarball = x['tarball']
+    md5 = x.get('md5', '')
+    tarball_file = tarball if x.get('brief', True) else f"{md5}-{tarball}"
+    subdir = x.get('subdir', '')
+
+    urls = []
+
+    if subdir == '../extern/' or tarball.endswith('.jar'):
+        collab_url = f"https://gerrit.collaboraoffice.com/extern/{tarball_file}"
+        lo_url = f"https://dev-www.libreoffice.org/extern/{tarball_file}"
+        lo_src_url = f"https://dev-www.libreoffice.org/src/{tarball_file}"
+        if is_collabora:
+            urls = [collab_url, lo_url, lo_src_url]
+        else:
+            urls = [lo_url, lo_src_url, collab_url]
+    elif x['name'] == 'FONT_OPENDYSLEXIC':
+        collab_url = f"https://gerrit.collaboraoffice.com/src/{subdir}{tarball}"
+        github_url = f"https://github.com/antijingoist/opendyslexic/releases/download/v0.91.12/{tarball}"
+        lo_url = f"https://dev-www.libreoffice.org/src/{subdir}{tarball_file}"
+        if is_collabora:
+            urls = [collab_url, github_url, lo_url]
+        else:
+            urls = [github_url, collab_url, lo_url]
+    elif x['name'].startswith('FONT_NOTO_'):
+        collab_url = f"https://gerrit.collaboraoffice.com/src/{subdir}{tarball}"
+        lo_url = f"https://dev-www.libreoffice.org/src/{subdir}{tarball_file}"
+        if is_collabora:
+            urls = [collab_url, lo_url]
+        else:
+            urls = [lo_url, collab_url]
     else:
-        url = 'https://dev-www.libreoffice.org/src/{}{}-{}'.format(
-            x.get('subdir', ''), x['md5'], x['tarball'])
+        collab_url = f"https://gerrit.collaboraoffice.com/src/{subdir}{tarball_file}"
+        lo_url = f"https://dev-www.libreoffice.org/src/{subdir}{tarball_file}"
+        if is_collabora:
+            urls = [collab_url, lo_url]
+        else:
+            urls = [lo_url, collab_url]
 
-    if x['name'].startswith('FONT_NOTO_') and not probe_url(url):
-        return 'https://noto-website-2.storage.googleapis.com/pkgs/{}'.format(x['tarball'])
-
-    if x['name'] == 'FONT_OPENDYSLEXIC':
-        return 'https://github.com/antijingoist/opendyslexic/releases/download/v0.91.12/{}'.format(x['tarball'])
-
-    return url
+    return list(dict.fromkeys(urls))
 
 
 def probe_url(url: str) -> bool:
@@ -78,12 +114,19 @@ def probe_url(url: str) -> bool:
         return False
 
 
-def download(url, name, hash, hashtype):
-    cmd = ['nix-prefetch-url', url, hash, '--print-path',
-           '--type', hashtype, '--name', name]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, check=True,
-                          universal_newlines=True)
-    return proc.stdout.split('\n')[1].strip()
+def download(urls, name, hash, hashtype):
+    if isinstance(urls, str):
+        urls = [urls]
+    last_err = None
+    for u in urls:
+        cmd = ['nix-prefetch-url', u, hash, '--print-path',
+               '--type', hashtype, '--name', name]
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True)
+        if proc.returncode == 0:
+            return proc.stdout.split('\n')[1].strip()
+        last_err = proc.stderr
+    raise RuntimeError(f"Failed to download {name} from {urls}: {last_err}")
 
 
 def get_sha256(path):
@@ -216,10 +259,12 @@ def parse_line(line):
                    2. 'unrecognized' (if parsing failed)
     """
 
-    if re.match('\s*(#.*)?$', line):
+    line = re.sub(r'^\s*export\s+', '', line)
+
+    if re.match(r'^\s*(#.*)?$', line):
         return 'nothing'
 
-    match = re.match('([^:\s]+)\s*:=\s*(.*)$', line)
+    match = re.match(r'^([^:\s]+)\s*:=\s*(.*)$', line)
 
     if match:
         return {
@@ -288,14 +333,14 @@ def interpret_md5(x):
     {'name': 'ODFGEN', 'attrs': {'md5': '32572ea48d9021bbd6fa317ddb697abc'}}
     """
 
-    match = re.match('^(.*)_MD5SUM$', x['key'])
+    match = re.match(r'^(.*)_MD5SUM$', x['key'])
 
     if match:
         return {'name': match.group(1),
                 'attrs': {'md5': x['value'], 'sha256': ''}}
 
 def interpret_sha256(x):
-    match = re.match('^(.*)_SHA256SUM$', x['key'])
+    match = re.match(r'^(.*)_SHA256SUM$', x['key'])
 
     if match:
         return {'name': match.group(1),
@@ -308,14 +353,14 @@ def interpret_tarball(x):
      'attrs': {'tarball': 'libfreehand-0.1.1.tar.bz2', 'brief': True}}
     """
 
-    match = re.match('^(.*)_TARBALL$', x['key'])
+    match = re.match(r'^(.*)_TARBALL$', x['key'])
 
     if match:
         return {'name': match.group(1),
                 'attrs': {'tarball': x['value'], 'brief': True}}
 
 def interpret_jar(x):
-    match = re.match('^(.*)_JAR$', x['key'])
+    match = re.match(r'^(.*)_JAR$', x['key'])
 
     if match:
         return {'name': match.group(1),
@@ -331,8 +376,8 @@ def interpret_tarball_with_md5(x):
                'md5': '48d647fbd8ef8889e5a7f422c1bfda94', 'brief': False}}
     """
 
-    match = {'key': re.match('^(.*)_(TARBALL|JAR)$', x['key']),
-             'value': re.match('(?P<md5>[0-9a-fA-F]{32})-(?P<tarball>.+)$',
+    match = {'key': re.match(r'^(.*)_(TARBALL|JAR)$', x['key']),
+             'value': re.match(r'(?P<md5>[0-9a-fA-F]{32})-(?P<tarball>.+)$',
                                x['value'])}
 
     if match['key'] and match['value']:
@@ -343,4 +388,5 @@ def interpret_tarball_with_md5(x):
                           'brief': False}}
 
 
-main()
+if __name__ == '__main__':
+    main()

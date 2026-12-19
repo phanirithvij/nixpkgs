@@ -1,6 +1,6 @@
 { fetchgit, ... }:
 fetchgit {
-  url = "https://gerrit.libreoffice.org/translations";
-  rev = "f79264e77284c75907b4ecedcbb910c5ad0bb2c4";
-  hash = "sha256-Axjw2uB3dCboOEUW7cLt8CQKjRC4sA2x+QOtgwD3aPU=";
+  url = "https://gerrit.collaboraoffice.com/translations";
+  rev = "9ad36aab363b3cc291c597d9f7196bbe7754c9b9";
+  hash = "sha256-+OWL1bD+ClgMIbl29e1i9zoUO3dZIdTncCp/YjrMOHo=";
 }

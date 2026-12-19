@@ -3,6 +3,7 @@
   fetchurl,
   fetchgit,
   fetchpatch2,
+  fetchFromGitHub,
   fetchFromGitLab,
   lib,
   pam,
@@ -299,9 +300,9 @@ let
   srcs = {
     third_party = map (
       x:
-      (fetchurl {
-        inherit (x) url sha256 name;
-      })
+      (fetchurl (
+        { inherit (x) sha256 name; } // (if x ? urls then { inherit (x) urls; } else { inherit (x) url; })
+      ))
       // {
         inherit (x) md5name md5;
       }
@@ -340,7 +341,9 @@ stdenv.mkDerivation (finalAttrs: {
   pname = "libreoffice";
   inherit version;
 
-  src = srcsAttributes.main { inherit fetchurl fetchgit; };
+  src = srcsAttributes.main { inherit fetchurl fetchgit fetchFromGitHub; };
+
+  setSourceRoot = if variant == "collabora-coda" then "sourceRoot=$(echo */engine)" else null;
 
   postUnpack = ''
     mkdir -v $sourceRoot/${tarballPath}
@@ -367,127 +370,142 @@ stdenv.mkDerivation (finalAttrs: {
       ''
   );
 
-  patches = [
-    # Skip some broken tests:
-    # - tdf160386 does not fall back to a CJK font properly for some reason
-    # - the remaining tests have notes in the patches
-    # FIXME: get rid of this ASAP
-    ./skip-broken-tests.patch
-    (./skip-broken-tests- + variant + ".patch")
-  ]
-  ++ lib.optionals (variant == "stable") [
-    # Don't detect Qt paths from qmake, so our patched-in onese are used
-    ./dont-detect-qt-paths-from-qmake.patch
-  ]
-  ++ lib.optionals (variant != "stable") [
-    # Don't detect Qt paths from qmake, so our patched-in onese are used / old version
-    ./dont-detect-qt-paths-from-qmake-pre-26.8.patch
-    # Fix build with Poppler 26.01
-    (fetchpatch2 {
-      url = "https://gitlab.archlinux.org/archlinux/packaging/packages/libreoffice-still/-/raw/25.8.7-2/fix_build_with_poppler_26.01.0.patch";
-      hash = "sha256-5JTTvJFIV5MG0Gz7y46wAr3q9tWdSVoZ9TJQlMJVqBc=";
-    })
+  patches =
+    lib.optionals (variant != "collabora-coda") [
+      # Skip some broken tests:
+      # - tdf160386 does not fall back to a CJK font properly for some reason
+      # - the remaining tests have notes in the patches
+      # FIXME: get rid of this ASAP
+      ./skip-broken-tests.patch
+    ]
+    ++ [
+      (./skip-broken-tests- + variant + ".patch")
+    ]
+    ++ lib.optionals (variant == "stable") [
+      # Don't detect Qt paths from qmake, so our patched-in onese are used
+      ./dont-detect-qt-paths-from-qmake.patch
+    ]
+    ++ lib.optionals (variant != "stable" && variant != "collabora-coda") [
+      # Don't detect Qt paths from qmake, so our patched-in onese are used / old version
+      ./dont-detect-qt-paths-from-qmake-pre-26.8.patch
+      # Fix build with Poppler 26.01
+      (fetchpatch2 {
+        url = "https://gitlab.archlinux.org/archlinux/packaging/packages/libreoffice-still/-/raw/25.8.7-2/fix_build_with_poppler_26.01.0.patch";
+        hash = "sha256-5JTTvJFIV5MG0Gz7y46wAr3q9tWdSVoZ9TJQlMJVqBc=";
+      })
 
-    # Fix build with Poppler 26.02
-    (fetchpatch2 {
-      url = "https://gitlab.archlinux.org/archlinux/packaging/packages/libreoffice-still/-/raw/25.8.7-2/fix_build_with_poppler_26.02.0.patch";
-      hash = "sha256-IInhSoqTemDITB+AtkvVa9eGbodTbUGSpMMpC9N/mmg=";
-    })
+      # Fix build with Poppler 26.02
+      (fetchpatch2 {
+        url = "https://gitlab.archlinux.org/archlinux/packaging/packages/libreoffice-still/-/raw/25.8.7-2/fix_build_with_poppler_26.02.0.patch";
+        hash = "sha256-IInhSoqTemDITB+AtkvVa9eGbodTbUGSpMMpC9N/mmg=";
+      })
 
-    # Fix build with Poppler 26.04
-    (fetchpatch2 {
-      url = "https://gitlab.archlinux.org/archlinux/packaging/packages/libreoffice-still/-/raw/25.8.7-2/fix_build_with_poppler_26.04.0.patch";
-      hash = "sha256-I9owj/NTCTi6ISszuasH410NLlhunPn/Ig22tenu8tw=";
-    })
-    # Fix build with Poppler 26.05
-    (fetchpatch2 {
-      url = "https://gitlab.archlinux.org/archlinux/packaging/packages/libreoffice-still/-/raw/25.8.7-2/fix_build_with_poppler_26.05.0.patch";
-      hash = "sha256-7wdiciTf/LrTk0MibBBYGliWRCvK1rtTGESgH7db1I4=";
-    })
-    # Fix build with Poppler 26.06
-    (fetchpatch2 {
-      url = "https://gitlab.archlinux.org/archlinux/packaging/packages/libreoffice-still/-/raw/25.8.7-3/fix_build_with_poppler_26.06.0.patch";
-      hash = "sha256-j66IsrzaqQ55MRVzhlw25guuoDtxx1D4XeJsBhgWP2c=";
-    })
-  ]
-  ++ lib.optionals (variant != "collabora" && variant != "collabora-coda") [
-    # Revert part of https://github.com/LibreOffice/core/commit/6f60670877208612b5ea320b3677480ef6508abb that broke zlib linking
-    ./readd-explicit-zlib-link.patch
-  ]
-  ++ lib.optionals (variant == "collabora" || variant == "collabora-coda") [
-    # Backport patch to fix build with Poppler 25.09
-    (fetchpatch2 {
-      url = "https://github.com/LibreOffice/core/commit/7848e02819c007026952a3fdc9da0961333dc079.patch";
-      includes = [ "sdext/*" ];
-      hash = "sha256-Nw6GFmkFy13w/ktCxw5s7SHL34auP1BQ9JvQnQ65aVU=";
-    })
+      # Fix build with Poppler 26.04
+      (fetchpatch2 {
+        url = "https://gitlab.archlinux.org/archlinux/packaging/packages/libreoffice-still/-/raw/25.8.7-2/fix_build_with_poppler_26.04.0.patch";
+        hash = "sha256-I9owj/NTCTi6ISszuasH410NLlhunPn/Ig22tenu8tw=";
+      })
+      # Fix build with Poppler 26.05
+      (fetchpatch2 {
+        url = "https://gitlab.archlinux.org/archlinux/packaging/packages/libreoffice-still/-/raw/25.8.7-2/fix_build_with_poppler_26.05.0.patch";
+        hash = "sha256-7wdiciTf/LrTk0MibBBYGliWRCvK1rtTGESgH7db1I4=";
+      })
+      # Fix build with Poppler 26.06
+      (fetchpatch2 {
+        url = "https://gitlab.archlinux.org/archlinux/packaging/packages/libreoffice-still/-/raw/25.8.7-3/fix_build_with_poppler_26.06.0.patch";
+        hash = "sha256-j66IsrzaqQ55MRVzhlw25guuoDtxx1D4XeJsBhgWP2c=";
+      })
+    ]
+    ++ lib.optionals (variant != "collabora" && variant != "collabora-coda") [
+      # Revert part of https://github.com/LibreOffice/core/commit/6f60670877208612b5ea320b3677480ef6508abb that broke zlib linking
+      ./readd-explicit-zlib-link.patch
+    ]
+    ++ lib.optionals (variant == "collabora") [
+      # Backport patch to fix build with Poppler 25.09
+      (fetchpatch2 {
+        url = "https://github.com/LibreOffice/core/commit/7848e02819c007026952a3fdc9da0961333dc079.patch";
+        includes = [ "sdext/*" ];
+        hash = "sha256-Nw6GFmkFy13w/ktCxw5s7SHL34auP1BQ9JvQnQ65aVU=";
+      })
 
-    # Fix build with Poppler 25.10
-    (fetchpatch2 {
-      url = "https://gitlab.archlinux.org/archlinux/packaging/packages/libreoffice-still/-/raw/f5241554e4a0f6fd95ac4e5cc398a30243407e6a/fix_build_with_poppler_25.10.patch";
-      hash = "sha256-lbPOkc1HeT5Qsp6XfVyVJtmvSL68qTrmbd3q9lvKSu8=";
-    })
+      # Fix build with Poppler 25.10
+      (fetchpatch2 {
+        url = "https://gitlab.archlinux.org/archlinux/packaging/packages/libreoffice-still/-/raw/f5241554e4a0f6fd95ac4e5cc398a30243407e6a/fix_build_with_poppler_25.10.patch";
+        hash = "sha256-lbPOkc1HeT5Qsp6XfVyVJtmvSL68qTrmbd3q9lvKSu8=";
+      })
 
-    ./fix-unpack-collabora.patch
+      ./fix-unpack-collabora.patch
 
-    # Add missing climits includes
-    (fetchpatch2 {
-      url = "https://github.com/LibreOffice/core/commit/6ebc3c540f2aa13363e3dcb32a44bfa2c7f66a9f.patch";
-      hash = "sha256-5GCosJryorH1P1Z2Zjey7oEC3seLHN5kH/ar4U7E74E=";
-    })
-    (fetchpatch2 {
-      url = "https://github.com/LibreOffice/core/commit/0084c2b22ce26084df5a379135ba8ac174585ac0.patch";
-      hash = "sha256-zssmbzfaZX2sBdHbzm+aIC8ncidp3eupQoUloeGdPcQ=";
-    })
-    (fetchpatch2 {
-      url = "https://github.com/LibreOffice/core/commit/19c32b44fead600118377417012b111a4f238766.patch";
-      hash = "sha256-jO7oFEfoL7V1dj67vwDAEp2BwjQvfva4zV8sVAAc+2g=";
-    })
+      # Add missing climits includes
+      (fetchpatch2 {
+        url = "https://github.com/LibreOffice/core/commit/6ebc3c540f2aa13363e3dcb32a44bfa2c7f66a9f.patch";
+        hash = "sha256-5GCosJryorH1P1Z2Zjey7oEC3seLHN5kH/ar4U7E74E=";
+      })
+      (fetchpatch2 {
+        url = "https://github.com/LibreOffice/core/commit/0084c2b22ce26084df5a379135ba8ac174585ac0.patch";
+        hash = "sha256-zssmbzfaZX2sBdHbzm+aIC8ncidp3eupQoUloeGdPcQ=";
+      })
+      (fetchpatch2 {
+        url = "https://github.com/LibreOffice/core/commit/19c32b44fead600118377417012b111a4f238766.patch";
+        hash = "sha256-jO7oFEfoL7V1dj67vwDAEp2BwjQvfva4zV8sVAAc+2g=";
+      })
 
-    # Add missing limits.h include
-    (fetchpatch2 {
-      url = "https://github.com/LibreOffice/core/commit/a6325b777b7bb9e1c760a4f1a02d48ba0889a7b1.patch";
-      hash = "sha256-QECBAdJ+4Q8c2kbdadNxzgDEebLvPy9cvRb34O7m5bA=";
-    })
+      # Add missing limits.h include
+      (fetchpatch2 {
+        url = "https://github.com/LibreOffice/core/commit/a6325b777b7bb9e1c760a4f1a02d48ba0889a7b1.patch";
+        hash = "sha256-QECBAdJ+4Q8c2kbdadNxzgDEebLvPy9cvRb34O7m5bA=";
+      })
 
-    # Add missing cstdint includes
-    (fetchpatch2 {
-      url = "https://github.com/LibreOffice/core/commit/47cabcb187dfbccb36ee02513998fbfcee509d5e.patch";
-      hash = "sha256-q883AMTtLzXwbwNRytCk6qiFA1snzba4JUsr7IaUEvI=";
-    })
-    (fetchpatch2 {
-      url = "https://github.com/LibreOffice/core/commit/0fede06b020fa0327877f4a8722290d48a742a2c.patch";
-      hash = "sha256-8w89mtZuFvpZU0GVZoWPZVBM+UlgnbTYxoDJ8Ss64Bo=";
-    })
-    (fetchpatch2 {
-      url = "https://github.com/LibreOffice/core/commit/aa9a194a99cec1dbcee9226b703fdcf9b62962d7.patch";
-      hash = "sha256-Eztv186ke97u0ucdd3jQmJaxtrxnsiWWE/qVOBc2uGc=";
-    })
+      # Add missing cstdint includes
+      (fetchpatch2 {
+        url = "https://github.com/LibreOffice/core/commit/47cabcb187dfbccb36ee02513998fbfcee509d5e.patch";
+        hash = "sha256-q883AMTtLzXwbwNRytCk6qiFA1snzba4JUsr7IaUEvI=";
+      })
+      (fetchpatch2 {
+        url = "https://github.com/LibreOffice/core/commit/0fede06b020fa0327877f4a8722290d48a742a2c.patch";
+        hash = "sha256-8w89mtZuFvpZU0GVZoWPZVBM+UlgnbTYxoDJ8Ss64Bo=";
+      })
+      (fetchpatch2 {
+        url = "https://github.com/LibreOffice/core/commit/aa9a194a99cec1dbcee9226b703fdcf9b62962d7.patch";
+        hash = "sha256-Eztv186ke97u0ucdd3jQmJaxtrxnsiWWE/qVOBc2uGc=";
+      })
 
-    # Add missing stdint.h include
-    (fetchpatch2 {
-      url = "https://github.com/LibreOffice/core/commit/d0265596672d78ad6f3980ff6fb900535aefd11f.patch";
-      hash = "sha256-tp7MW+8ExivGKKWjLy60lxWNf2hXF+jCD0pajo+YbVo=";
-    })
-  ]
-  ++ lib.optionals (lib.versionAtLeast version "26.8" && lib.versionOlder version "26.8.3") [
-    ./26.8-add-dir-prereq.patch
-  ];
+      # Add missing stdint.h include
+      (fetchpatch2 {
+        url = "https://github.com/LibreOffice/core/commit/d0265596672d78ad6f3980ff6fb900535aefd11f.patch";
+        hash = "sha256-tp7MW+8ExivGKKWjLy60lxWNf2hXF+jCD0pajo+YbVo=";
+      })
+    ]
+    ++ lib.optionals (lib.versionAtLeast version "26.8" && lib.versionOlder version "26.8.3") [
+      ./26.8-add-dir-prereq.patch
+    ];
 
-  postPatch = ''
-    # configure checks for header 'gpgme++/gpgmepp_version.h',
-    # and if it is found (no matter where) uses a hardcoded path
-    # in what presumably is an effort to make it possible to write
-    # '#include <context.h>' instead of '#include <gpgmepp/context.h>'.
-    #
-    # Fix this path to point to where the headers can actually be found instead.
-    substituteInPlace configure.ac --replace-fail \
-      'GPGMEPP_CFLAGS=-I/usr/include/gpgme++' \
-      'GPGMEPP_CFLAGS=-I${lib.getDev gpgmepp}/include/gpgme++'
+  postPatch =
+    if variant == "collabora-coda" then
+      ''
+        # Fix for Python 3.12
+        substituteInPlace configure.ac --replace-fail distutils.sysconfig sysconfig
 
-    # Fix for Python 3.12
-    substituteInPlace configure.ac --replace-fail distutils.sysconfig sysconfig
-  '';
+        # curlinit.hxx checks SYSTEM_OPENSSL before opensslinit.hxx includes config_crypto.h,
+        # causing it to require a system CA bundle even with --with-system-openssl.
+        substituteInPlace include/systools/curlinit.hxx \
+          --replace-fail '#if !defined(SYSTEM_OPENSSL)' $'#include <config_crypto.h>\n#if !defined(SYSTEM_OPENSSL)'
+      ''
+    else
+      ''
+        # configure checks for header 'gpgme++/gpgmepp_version.h',
+        # and if it is found (no matter where) uses a hardcoded path
+        # in what presumably is an effort to make it possible to write
+        # '#include <context.h>' instead of '#include <gpgmepp/context.h>'.
+        #
+        # Fix this path to point to where the headers can actually be found instead.
+        substituteInPlace configure.ac --replace-fail \
+          'GPGMEPP_CFLAGS=-I/usr/include/gpgme++' \
+          'GPGMEPP_CFLAGS=-I${lib.getDev gpgmepp}/include/gpgme++'
+
+        # Fix for Python 3.12
+        substituteInPlace configure.ac --replace-fail distutils.sysconfig sysconfig
+      '';
 
   nativeBuildInputs = [
     autoconf
@@ -629,12 +647,12 @@ stdenv.mkDerivation (finalAttrs: {
     ++ optionals withJava [
       jre'
     ]
-    ++ optionals (variant == "collabora" || variant == "collabora-coda") [
+    ++ optionals (variant == "collabora") [
       liborcus_0_19
       mdds_2_1
       box2d_2
     ]
-    ++ optionals (variant == "stable") [
+    ++ optionals (variant == "stable" || variant == "collabora-coda") [
       liborcus
     ];
 
@@ -648,6 +666,11 @@ stdenv.mkDerivation (finalAttrs: {
     patchShebangs .
 
     NOCONFIGURE=1 ./autogen.sh
+  ''
+  + optionalString (variant == "collabora-coda") ''
+    # Keep TMPDIR separate from $NIX_BUILD_TOP so testReqIfOleDataOutsideAllowedPaths
+    # does not treat the unpacked source tree as inside $TMPDIR.
+    export TMPDIR=$(mktemp -d)
   ''
   + optionalString kdeIntegration ''
     # configure.ac assumes that the first directory that contains headers and
@@ -764,6 +787,9 @@ stdenv.mkDerivation (finalAttrs: {
     "--with-system-beanshell"
     "--with-ant-home=${ant.home}"
     "--with-beanshell-jar=${bsh}"
+  ]
+  ++ optionals (variant == "collabora-coda") [
+    "--enable-quickjs"
   ];
 
   env = {
