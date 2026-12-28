@@ -69,6 +69,13 @@ python3Packages.buildPythonApplication (finalAttrs: {
     # inside the sandbox
     "test_macho_metadata_exposes_filetype"
 
+    # System binaries (`/usr/bin/curl`, `/usr/bin/git`, `/usr/bin/dyld_info`),
+    # macOS host drivers, and `codesign` are not available inside the sandbox
+    "test_real_macho_disassembly_keys_are_not_double_rebased"
+    "test_determinism_sdk_path_on_and_off_across_hash_seeds"
+    "test_real_airplay_driver_is_a_platform_binary_system_plugin"
+    "test_index_confirms_the_binds_dyld_reports_for_a_real_binary"
+
     # The test expects Apple's `strip`, whereas in Nixpkgs it's `llvm-strip`,
     # so the results differ and it fails
     "test_universal_binary_attributes_properties_per_slice"
