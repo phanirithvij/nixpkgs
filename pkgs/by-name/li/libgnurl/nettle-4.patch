@@ -1,0 +1,189 @@
+diff --git a/configure.ac b/configure.ac
+index fb8fe15..9d51fb1 100755
+--- a/configure.ac
++++ b/configure.ac
+@@ -2309,13 +2309,13 @@ dnl ---
+ if test "$GNUTLS_ENABLED" = "1"; then
+   USE_GNUTLS_NETTLE=
+   # First check if we can detect either crypto library via transitive linking
+-  AC_CHECK_LIB(gnutls, nettle_MD5Init, [ USE_GNUTLS_NETTLE=1 ])
++  AC_CHECK_LIB(gnutls, nettle_md5_init, [ USE_GNUTLS_NETTLE=1 ])
+   if test "$USE_GNUTLS_NETTLE" = ""; then
+     AC_CHECK_LIB(gnutls, gcry_control, [ USE_GNUTLS_NETTLE=0 ])
+   fi
+   # If not, try linking directly to both of them to see if they are available
+   if test "$USE_GNUTLS_NETTLE" = ""; then
+-    AC_CHECK_LIB(nettle, nettle_MD5Init, [ USE_GNUTLS_NETTLE=1 ])
++    AC_CHECK_LIB(nettle, nettle_md5_init, [ USE_GNUTLS_NETTLE=1 ])
+   fi
+   if test "$USE_GNUTLS_NETTLE" = ""; then
+     AC_CHECK_LIB(gcrypt, gcry_control, [ USE_GNUTLS_NETTLE=0 ])
+diff --git a/lib/md4.c b/lib/md4.c
+index 67119cd..296ba2b 100644
+--- a/lib/md4.c
++++ b/lib/md4.c
+@@ -47,6 +47,7 @@
+ #if defined(USE_GNUTLS_NETTLE)
+ 
+ #include <nettle/md4.h>
++#include <nettle/version.h>
+ 
+ #include "curl_memory.h"
+ 
+@@ -67,7 +68,11 @@ static void MD4_Update(MD4_CTX *ctx, const void *data, unsigned long size)
+ 
+ static void MD4_Final(unsigned char *result, MD4_CTX *ctx)
+ {
++#if defined(NETTLE_VERSION_MAJOR) && NETTLE_VERSION_MAJOR >= 4
++  md4_digest(ctx, result);
++#else
+   md4_digest(ctx, MD4_DIGEST_SIZE, result);
++#endif
+ }
+ 
+ #elif defined(USE_GNUTLS)
+diff --git a/lib/md5.c b/lib/md5.c
+index dae3036..e162d7e 100644
+--- a/lib/md5.c
++++ b/lib/md5.c
+@@ -41,6 +41,7 @@
+ #if defined(USE_GNUTLS_NETTLE)
+ 
+ #include <nettle/md5.h>
++#include <nettle/version.h>
+ #include "curl_memory.h"
+ /* The last #include file should be: */
+ #include "memdebug.h"
+@@ -61,7 +62,11 @@ static void MD5_Update(MD5_CTX *ctx,
+ 
+ static void MD5_Final(unsigned char *digest, MD5_CTX *ctx)
+ {
++#if defined(NETTLE_VERSION_MAJOR) && NETTLE_VERSION_MAJOR >= 4
++  md5_digest(ctx, digest);
++#else
+   md5_digest(ctx, 16, digest);
++#endif
+ }
+ 
+ #elif defined(USE_GNUTLS)
+diff --git a/lib/sha256.c b/lib/sha256.c
+index ee5d273..e8719d0 100644
+--- a/lib/sha256.c
++++ b/lib/sha256.c
+@@ -66,7 +66,8 @@
+ 
+ #elif defined(USE_GNUTLS_NETTLE)
+ 
+-#include <nettle/sha.h>
++#include <nettle/sha2.h>
++#include <nettle/version.h>
+ 
+ #include "curl_memory.h"
+ 
+@@ -89,7 +90,11 @@ static void SHA256_Update(SHA256_CTX *ctx,
+ 
+ static void SHA256_Final(unsigned char *digest, SHA256_CTX *ctx)
+ {
++#if defined(NETTLE_VERSION_MAJOR) && NETTLE_VERSION_MAJOR >= 4
++  sha256_digest(ctx, digest);
++#else
+   sha256_digest(ctx, SHA256_DIGEST_SIZE, digest);
++#endif
+ }
+ 
+ #elif defined(USE_GNUTLS)
+diff --git a/lib/vtls/gtls.c b/lib/vtls/gtls.c
+index 16b0bd6..c0e52bf 100644
+--- a/lib/vtls/gtls.c
++++ b/lib/vtls/gtls.c
+@@ -40,6 +40,7 @@
+ #include <gnutls/crypto.h>
+ #include <nettle/md5.h>
+ #include <nettle/sha2.h>
++#include <nettle/version.h>
+ #else
+ #include <gcrypt.h>
+ #endif
+@@ -1635,7 +1636,15 @@ static CURLcode Curl_gtls_md5sum(unsigned char *tmp, /* input */
+   struct md5_ctx MD5pw;
+   md5_init(&MD5pw);
+   md5_update(&MD5pw, (unsigned int)tmplen, tmp);
++#if defined(NETTLE_VERSION_MAJOR) && NETTLE_VERSION_MAJOR >= 4
++  {
++    uint8_t digest[MD5_DIGEST_SIZE];
++    md5_digest(&MD5pw, digest);
++    memcpy(md5sum, digest, md5len > sizeof(digest) ? sizeof(digest) : md5len);
++  }
++#else
+   md5_digest(&MD5pw, (unsigned int)md5len, md5sum);
++#endif
+ #elif defined(USE_GNUTLS)
+   gcry_md_hd_t MD5pw;
+   gcry_md_open(&MD5pw, GCRY_MD_MD5, 0);
+@@ -1655,7 +1664,15 @@ static CURLcode Curl_gtls_sha256sum(const unsigned char *tmp, /* input */
+   struct sha256_ctx SHA256pw;
+   sha256_init(&SHA256pw);
+   sha256_update(&SHA256pw, (unsigned int)tmplen, tmp);
++#if defined(NETTLE_VERSION_MAJOR) && NETTLE_VERSION_MAJOR >= 4
++  {
++    uint8_t digest[SHA256_DIGEST_SIZE];
++    sha256_digest(&SHA256pw, digest);
++    memcpy(sha256sum, digest, sha256len > sizeof(digest) ? sizeof(digest) : sha256len);
++  }
++#else
+   sha256_digest(&SHA256pw, (unsigned int)sha256len, sha256sum);
++#endif
+ #elif defined(USE_GNUTLS)
+   gcry_md_hd_t SHA256pw;
+   gcry_md_open(&SHA256pw, GCRY_MD_SHA256, 0);
+diff --git a/src/tool_metalink.c b/src/tool_metalink.c
+index 2ad7115..781f853 100644
+--- a/src/tool_metalink.c
++++ b/src/tool_metalink.c
+@@ -37,7 +37,9 @@
+ #  include <openssl/sha.h>
+ #elif defined(USE_GNUTLS_NETTLE)
+ #  include <nettle/md5.h>
+-#  include <nettle/sha.h>
++#  include <nettle/sha1.h>
++#  include <nettle/sha2.h>
++#  include <nettle/version.h>
+ #  define MD5_CTX    struct md5_ctx
+ #  define SHA_CTX    struct sha1_ctx
+ #  define SHA256_CTX struct sha256_ctx
+@@ -133,7 +135,11 @@ static void MD5_Update(MD5_CTX *ctx,
+ 
+ static void MD5_Final(unsigned char digest[16], MD5_CTX *ctx)
+ {
++#if defined(NETTLE_VERSION_MAJOR) && NETTLE_VERSION_MAJOR >= 4
++  md5_digest(ctx, digest);
++#else
+   md5_digest(ctx, 16, digest);
++#endif
+ }
+ 
+ static int SHA1_Init(SHA_CTX *ctx)
+@@ -151,7 +157,11 @@ static void SHA1_Update(SHA_CTX *ctx,
+ 
+ static void SHA1_Final(unsigned char digest[20], SHA_CTX *ctx)
+ {
++#if defined(NETTLE_VERSION_MAJOR) && NETTLE_VERSION_MAJOR >= 4
++  sha1_digest(ctx, digest);
++#else
+   sha1_digest(ctx, 20, digest);
++#endif
+ }
+ 
+ static int SHA256_Init(SHA256_CTX *ctx)
+@@ -169,7 +179,11 @@ static void SHA256_Update(SHA256_CTX *ctx,
+ 
+ static void SHA256_Final(unsigned char digest[32], SHA256_CTX *ctx)
+ {
++#if defined(NETTLE_VERSION_MAJOR) && NETTLE_VERSION_MAJOR >= 4
++  sha256_digest(ctx, digest);
++#else
+   sha256_digest(ctx, 32, digest);
++#endif
+ }
+ 
+ #elif defined(USE_GNUTLS)

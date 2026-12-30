@@ -8,6 +8,7 @@
   python3,
   zlib,
   gnutls,
+  nettle,
   libidn2,
   libunistring,
 }:
@@ -21,6 +22,15 @@ stdenv.mkDerivation (finalAttrs: {
     sha256 = "1y4laraq37kw8hc8jlzgcw7y37bfd0n71q0sy3d3z6yg7zh2prxi";
   };
 
+  patches = [
+    ./nettle-4.patch
+  ];
+
+  postPatch = ''
+    substituteInPlace configure \
+      --replace-fail nettle_MD5Init nettle_md5_init
+  '';
+
   nativeBuildInputs = [
     libtool
     perl
@@ -30,6 +40,7 @@ stdenv.mkDerivation (finalAttrs: {
 
   buildInputs = [
     gnutls
+    nettle
     zlib
     libidn2
     libunistring
